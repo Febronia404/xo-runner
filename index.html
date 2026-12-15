@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FEBRONIA RUN — a tiny pink runner</title>
+<style>
+  :root {
+    --plum: #2B0B1E;
+    --plum-2: #3D0F2A;
+    --pink: #FF4F9A;
+    --pink-soft: #FF8FC0;
+    --pink-pale: #FFD6E7;
+    --rose: #C14A72;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(120% 90% at 50% 0%, var(--plum-2), var(--plum) 60%);
+    color: var(--pink-pale);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100%; padding: 18px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .shell { width: min(940px, 100%); }
+  .frame {
+    position: relative; border: 2px solid var(--pink); border-radius: 10px;
+    background: var(--plum); box-shadow: 0 0 0 6px rgba(255,79,154,.10), 0 18px 60px rgba(255,79,154,.18);
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: auto; image-rendering: pixelated; touch-action: manipulation; }
+  .bar {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 4px 0; font-size: 13px; letter-spacing: 3px; color: var(--pink-soft);
+  }
+  .bar b { color: var(--pink); font-weight: 700; }
+  .hint { text-align: center; margin-top: 12px; font-size: 12px; letter-spacing: 2px; color: var(--rose); }
+  .hint span { color: var(--pink); }
+  a.back { color: var(--rose); text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="frame">
+    <canvas id="c" width="900" height="320" aria-label="A small runner game: press space or tap to jump over tiles"></canvas>
+  </div>
+  <p class="hint">SPACE / ↑ / TAP TO JUMP · <span>R</span> TO RESTART</p>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const GROUND = H - 54;
+
+  const C = {
+    bg: '#2B0B1E', bg2: '#3D0F2A',
+    star: '#FF8FC0', hill: '#4A1030', hill2: '#5C1539',
+    ground: '#FF4F9A', groundSoft: '#C14A72',
+    pink: '#FF4F9A', pinkSoft: '#FF8FC0', pinkPale: '#FFD6E7', rose: '#C14A72',
+    hair: '#241018', hairHi: '#3D0F2A', skin: '#F2C6A8', skinShade: '#D9A98C',
+    jacket: '#FF4F9A', jacketShade: '#C14A72', denim: '#8FA9C4', denimShade: '#6E88A3',
+    shoe: '#FFD6E7', tile: '#3D0F2A'
+  };
+
+  // ---- the character: pixel grid, one letter per pixel -------------------
+  // H hair · S skin · J jacket · j jacket shade · D denim · d denim shade · W shoe
+  const IDLE = [
+    '....HHHH....',
+    '...HHHHHH...',
+    '..HHHHHHHH..',
+    '..HHHHHHHH..',
+    '..HSSSSSSH..',
+    '..HSESSESH..',
+    '..HSSSSSSH..',
+    '...HSSSSH...',
+    '..HJJJJJJH..',
+    '.HHJJJJJJHH.',
+    'SHHJJJJJJHHS',
+    'SHHJJJJJJHHS',
+    '..HJJJJJJH..',
+    '...DDDDDD...',
+    '...DDDDDD...',
+    '...DD..DD...',
+    '..WWW..WWW..',
+    '..WWW..WWW..'
+  ];
+  const RUN_A = [
+    '....HHHH....',
+    '...HHHHHH...',
+    '..HHHHHHHH..',
+    '..HHHHHHHH..',
+    '..HSSSSSSH..',
+    '..HSESSESH..',
+    '..HSSSSSSH..',
+    '...HSSSSH...',
+    '..HJJJJJJH..',
+    '.HHJJJJJJHH.',
+    'SHHJJJJJJHHS',
+    'SHHJJJJJJHHS',
+    '..HJJJJJJH..',
+    '...DDDDDD...',
+    '...DDDDDD...',
+    '..DDD..DD...',
+    '.DD.....DD..',
+    'WWW......WWW'
+  ];
+  const RUN_B = [
+    '....HHHH....',
+    '...HHHHHH...',
+    '..HHHHHHHH..',
+    '..HHHHHHHH..',
+    '..HSSSSSSH..',
+    '..HSESSESH..',
+    '..HSSSSSSH..',
+    '...HSSSSH...',
+    '..HJJJJJJH..',
+    '.HHJJJJJJHH.',
+    'SHHJJJJJJHHS',
+    'SHHJJJJJJHHS',
+    '..HJJJJJJH..',
+    '...DDDDDD...',
+    '...DDDDDD...',
+    '...DDDDD....',
+    '....DDDD....',
+    '...WWWW.....'
+  ];
+  const JUMP = [
+    '....HHHH....',
+    '...HHHHHH...',
+    '..HHHHHHHH..',
+    '..HHHHHHHH..',
+    '..HSSSSSSH..',
+    '..HSESSESH..',
+    '..HSSSSSSH..',
+    '...HSSSSH...',
+    'SHHJJJJJJHHS',
+    'SHHJJJJJJHHS',
+    '..JJJJJJJJ..',
+    '..HJJJJJJH..',
+    '...DDDDDD...',
+    '...DDDDDD...',
+    '..DDD..DDD..',
+    '..DD....DD..',
+    '.WWW....WWW.',
+    '.WWW....WWW.'
+  ];
+
+  const PX = 5;                      // pixel size
+  const SPRITE_W = 12, SPRITE_H = 18;
+
+  function drawSprite(grid, x, y) {
+    for (let r = 0; r < grid.length; r++) {
+      const row = grid[r];
+      for (let c = 0; c < row.length; c++) {
+        const ch = row[c];
+        if (ch === '.') continue;
+        let col = null;
+        if (ch === 'H') col = C.hair;
+        else if (ch === 'S') col = C.skin;
+        else if (ch === 'J') col = C.jacket;
+        else if (ch === 'j') col = C.jacketShade;
+        else if (ch === 'D') col = C.denim;
+        else if (ch === 'd') col = C.denimShade;
+        else if (ch === 'W') col = C.shoe;
+        else if (ch === 'E') col = C.hair;
+        if (!col) continue;
+        ctx.fillStyle = col;
+        ctx.fillRect(Math.round(x + c * PX), Math.round(y + r * PX), PX, PX);
+      }
+    }
+  }
+
+  // ---- state ------------------------------------------------------------
+  let best = Number(localStorage.getItem('febronia-run-best') || 0);
+
+  const player = { x: 110, y: GROUND - SPRITE_H * PX, vy: 0, onGround: true, frame: 0 };
+  let obstacles = [], stars = [], hills = [], score = 0, speed = 5.4, t = 0;
+  let state = 'ready';               // ready | play | over
+  let spawnIn = 60;                  // frames
+  let seed = 20251215;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+
+  for (let i = 0; i < 70; i++) stars.push({ x: rand() * W, y: 20 + rand() * (GROUND - 110), s: rand() < .3 ? 3 : 2, d: .3 + rand() * .7 });
+  for (let i = 0; i < 5; i++) hills.push({ x: i * 240 + rand() * 60, w: 200 + rand() * 120, h: 40 + rand() * 40 });
+
+  const GRAVITY = 0.78, JUMP_V = -13.4;
+  const AUTO = new URLSearchParams(location.search).get('auto') === '1';
+
+  function reset() {
+    obstacles = []; score = 0; speed = 5.4; spawnIn = 70; t = 0; seed = 20251215;
+    player.y = GROUND - SPRITE_H * PX; player.vy = 0; player.onGround = true;
+    state = 'play';
+  }
+
+  function jump() {
+    if (state === 'ready') { reset(); return; }
+    if (state === 'over') { reset(); return; }
+    if (player.onGround) { player.vy = JUMP_V; player.onGround = false; }
+  }
+
+  addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') { e.preventDefault(); jump(); }
+    if (e.code === 'KeyR') reset();
+  });
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); jump(); });
+
+  function spawn() {
+    const isX = rand() < 0.5;
+    const h = 34 + Math.floor(rand() * 22);
+    obstacles.push({ x: W + 30, w: 34, h, kind: isX ? 'X' : 'O', passed: false });
+  }
+
+  function drawTile(o) {
+    const x = Math.round(o.x), y = GROUND - o.h;
+    ctx.fillStyle = C.tile;
+    ctx.fillRect(x, y, o.w, o.h);
+    ctx.strokeStyle = C.pink; ctx.lineWidth = 3;
+    ctx.strokeRect(x + 1.5, y + 1.5, o.w - 3, o.h - 3);
+    ctx.fillStyle = C.pink;
+    const cx = x + o.w / 2, cy = y + o.h / 2, r = Math.min(o.w, o.h) / 2 - 8;
+    ctx.lineWidth = 3; ctx.strokeStyle = C.pinkSoft;
+    if (o.kind === 'O') {
+      ctx.beginPath(); ctx.arc(cx, cy, Math.max(4, r), 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r);
+      ctx.moveTo(cx + r, cy - r); ctx.lineTo(cx - r, cy + r);
+      ctx.stroke();
+    }
+  }
+
+  function drawBackground() {
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, C.bg2); g.addColorStop(1, C.bg);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    for (const s of stars) {
+      const tw = 0.35 + 0.65 * Math.abs(Math.sin((t * 0.02 + s.d * 6)));
+      ctx.globalAlpha = tw; ctx.fillStyle = C.star;
+      ctx.fillRect(Math.round(s.x), Math.round(s.y), s.s, s.s);
+      ctx.globalAlpha = 1;
+    }
+    for (const h of hills) {
+      const x = ((h.x - t * 0.6) % (W + 400) + W + 400) % (W + 400) - 200;
+      ctx.fillStyle = C.hill;
+      ctx.beginPath();
+      ctx.moveTo(x, GROUND); ctx.quadraticCurveTo(x + h.w / 2, GROUND - h.h, x + h.w, GROUND);
+      ctx.fill();
+    }
+    ctx.fillStyle = C.hill2; ctx.fillRect(0, GROUND, W, H - GROUND);
+    ctx.fillStyle = C.ground; ctx.fillRect(0, GROUND, W, 3);
+    ctx.globalAlpha = .35; ctx.fillStyle = C.groundSoft;
+    for (let i = 0; i < W; i += 24) {
+      const x = ((i - t * speed) % (W + 24) + W + 24) % (W + 24) - 24;
+      ctx.fillRect(Math.round(x), GROUND + 10, 12, 2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function hud() {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = C.pinkSoft;
+    ctx.font = '600 15px ui-monospace, Menlo, monospace';
+    ctx.fillText('SCORE', 26, 36);
+    ctx.fillStyle = C.pinkPale;
+    ctx.font = '700 24px ui-monospace, Menlo, monospace';
+    ctx.fillText(String(score).padStart(2, '0'), 26, 62);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = C.rose;
+    ctx.font = '600 13px ui-monospace, Menlo, monospace';
+    ctx.fillText('HI-SCORE ' + String(best).padStart(2, '0'), W - 26, 40);
+    ctx.textAlign = 'left';
+  }
+
+  function drawOverlay() {
+    hud();
+    ctx.textAlign = 'center';
+    if (state === 'ready') {
+      ctx.fillStyle = C.pinkPale;
+      ctx.font = '700 26px ui-monospace, Menlo, monospace';
+      ctx.fillText('FEBRONIA RUN', W / 2, 108);
+      ctx.fillStyle = C.pinkSoft;
+      ctx.font = '600 15px ui-monospace, Menlo, monospace';
+      ctx.fillText('SPACE / ↑ / TAP TO START', W / 2, 140);
+      ctx.fillStyle = C.rose;
+      ctx.font = '13px ui-monospace, Menlo, monospace';
+      ctx.fillText('jump the X and O tiles', W / 2, 166);
+    }
+    if (state === 'over') {
+      ctx.fillStyle = 'rgba(43,11,30,.72)'; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = C.pink;
+      ctx.font = '700 28px ui-monospace, Menlo, monospace';
+      ctx.fillText('GAME OVER', W / 2, 118);
+      ctx.fillStyle = C.pinkPale;
+      ctx.font = '600 16px ui-monospace, Menlo, monospace';
+      ctx.fillText('SCORE ' + score + '   ·   BEST ' + best, W / 2, 152);
+      ctx.fillStyle = C.pinkSoft;
+      ctx.font = '14px ui-monospace, Menlo, monospace';
+      ctx.fillText('SPACE / TAP TO PLAY AGAIN', W / 2, 184);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  function step() {
+    t++;
+    if (state === 'play') {
+      score += 0; // score increments when a tile is passed
+      speed = 5.4 + Math.min(5.2, t / 900);
+      player.vy += GRAVITY;
+      player.y += player.vy;
+      if (player.y >= GROUND - SPRITE_H * PX) { player.y = GROUND - SPRITE_H * PX; player.vy = 0; player.onGround = true; }
+      else player.onGround = false;
+
+      spawnIn--;
+      if (spawnIn <= 0) { spawn(); spawnIn = 78 + Math.floor(rand() * 46); }
+
+      if (AUTO) {   // attract mode: jump when a tile is close
+        const next = obstacles.filter(o => o.x + o.w > player.x - 10).sort((a, b) => a.x - b.x)[0];
+        if (next) {
+          const gap = next.x - (player.x + SPRITE_W * PX);
+          if (player.onGround && gap < 70 && gap > -30) { player.vy = JUMP_V; player.onGround = false; }
+        }
+      }
+
+      for (const o of obstacles) {
+        o.x -= speed;
+        if (!o.passed && o.x + o.w < player.x) { o.passed = true; score++; }
+        // collision box a little forgiving
+        const px = player.x + 8, pw = SPRITE_W * PX - 16, py = player.y + 6, ph = SPRITE_H * PX - 8;
+        if (px < o.x + o.w - 3 && px + pw > o.x + 3 && py + ph > GROUND - o.h + 3) {
+          state = 'over';
+          if (score > best) { best = score; localStorage.setItem('febronia-run-best', best); }
+        }
+      }
+      obstacles = obstacles.filter(o => o.x > -60);
+      player.frame++;
+    }
+    drawBackground();
+    for (const o of obstacles) drawTile(o);
+    const grid = state === 'over' ? IDLE : (!player.onGround ? JUMP : (Math.floor(player.frame / 5) % 2 ? RUN_A : RUN_B));
+    drawSprite(grid, player.x, player.y);
+    drawOverlay();
+    requestAnimationFrame(step);
+  }
+
+  if (AUTO) reset();
+  drawBackground();
+  drawSprite(IDLE, player.x, player.y);
+  drawOverlay();
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>
